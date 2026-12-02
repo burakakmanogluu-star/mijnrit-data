@@ -504,6 +504,9 @@ def main() -> int:
         "name": stops_rows[sid].get("stop_name", ""),
         "lat": round(float(stops_rows[sid]["stop_lat"]), 6),
         "lon": round(float(stops_rows[sid]["stop_lon"]), 6),
+        # GTFS wheelchair_boarding: 1 toegankelijk, 2 niet (0/leeg = onbekend, weggelaten)
+        **({"wc": int(stops_rows[sid]["wheelchair_boarding"])}
+           if (stops_rows[sid].get("wheelchair_boarding") or "").strip() in ("1", "2") else {}),
     } for sid in stop_ids_sorted]
 
     end = start + timedelta(days=max(args.days, 1) - 1)
