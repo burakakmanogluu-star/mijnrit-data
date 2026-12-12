@@ -309,6 +309,8 @@ def main() -> int:
     ap.add_argument("zip", nargs="?", help="gtfs-nl.zip yolu")
     ap.add_argument("--download", action="store_true", help="zip'i OVapi'den indir")
     ap.add_argument("--agency", default="GVB")
+    ap.add_argument("--area", default=None,
+                    help="lat,lon,km: keep only routes with at least one stop within km of lat,lon (e.g. Haarlem for CXX)")
     ap.add_argument("--days", type=int, default=8, help="trips eşlemesine kaç günlük sefer girsin (0 = hepsi)")
     ap.add_argument("--start", default=None, help="YYYY-MM-DD (varsayılan: bugün, Europe/Amsterdam ~ UTC)")
     ap.add_argument("--tolerance", type=float, default=1.5, help="hat sadeleştirme toleransı (m)")
@@ -367,6 +369,25 @@ def main() -> int:
             dep = parse_time(row.get("departure_time") or row.get("arrival_time") or "")
             st[tid].append((int(row["stop_sequence"]), row["stop_id"], dep))
     log(f"stop_times tarandı: {n} satır, GVB sefer ile: {len(st)}")
+
+    # 5b) bölge süzgeci (ör. Connexxion'un yalnızca Haarlem hatları): en az bir durağı alan içinde olan hatlar kalır
+    if args.area:
+        alat, alon, akm = (float(x) for x in args.area.split(","))
+        kx = 111.2 * math.cos(math.radians(alat))
+        used = {sid for rows in st.values() for _, sid, _ in rows}
+        inside = set()
+        for row in open_csv(zf, "stops.txt"):
+            if row["stop_id"] in used and row.get("stop_lat"):
+                dy = (float(row["stop_lat"]) - alat) * 111.2
+                dx = (float(row["stop_lon"]) - alon) * kx
+                if dx * dx + dy * dy <= akm * akm:
+                    inside.add(row["stop_id"])
+        keep_routes = {trips[tid]["route_id"] for tid, rows in st.items() if any(sid in inside for _, sid, _ in rows)}
+        routes = {rid: r for rid, r in routes.items() if rid in keep_routes}
+        trips = {tid: t for tid, t in trips.items() if t["route_id"] in keep_routes}
+        st = {tid: rows for tid, rows in st.items() if tid in trips}
+        st = defaultdict(list, st)
+        log(f"Bölge {args.area}: {len(routes)} hat, {len(trips)} sefer kaldı")
 
     # 6) kalıplar
     pattern_key_to_idx: dict[tuple, int] = {}
