@@ -34,7 +34,7 @@ import sys
 import time
 import urllib.request
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 GTFS_URL = "https://gtfs.ovapi.nl/nl/gtfs-nl.zip"
@@ -327,6 +327,7 @@ def main() -> int:
                     help="lat,lon,km: keep only routes with at least one stop within km of lat,lon (e.g. Haarlem for CXX)")
     ap.add_argument("--platforms", action="store_true", help="durak adındaki peronu ayır (\"pl\" alanı): istasyondaki peronlar tek durak olur")
     ap.add_argument("--palette", action="store_true", help="renksiz şehir otobüslerine (hat < 100) hat numarasına göre renk ver")
+    ap.add_argument("--profiles", type=int, default=0, help="aynı güzergâhın süreleri bundan (sn) fazla ayrılıyorsa ayrı kalıp (0 = tek ortanca süre)")
     ap.add_argument("--days", type=int, default=8, help="trips eşlemesine kaç günlük sefer girsin (0 = hepsi)")
     ap.add_argument("--start", default=None, help="YYYY-MM-DD (varsayılan: bugün, Europe/Amsterdam ~ UTC)")
     ap.add_argument("--tolerance", type=float, default=1.5, help="hat sadeleştirme toleransı (m)")
@@ -416,11 +417,44 @@ def main() -> int:
     pattern_rows: list[dict] = []
     pattern_offsets: list[list[list[int]]] = []
     trip_to_pattern: dict[str, int] = {}
+    # --profiles: aynı güzergâh sabah kalabalığında daha yavaş, gece daha hızlı. Süreleri bir dakikadan fazla ayrılan
+    # seferler kendi kalıbını alır; böylece durak saatleri tarifeyle en çok bir dakika farklı olur.
+    profile_of: dict[str, int] = {}
+    if args.profiles:
+        counts: dict[tuple, Counter] = defaultdict(Counter)
+        shape_of_trip: dict[str, tuple] = {}
+        for tid, rows in st.items():
+            rows.sort()
+            trip = trips[tid]
+            key = (trip["route_id"], trip.get("direction_id", "0") or "0", trip.get("shape_id", ""), tuple(r[1] for r in rows))
+            t0_ = rows[0][2]
+            prof = tuple(-1 if r[2] is None or t0_ is None else r[2] - t0_ for r in rows)
+            counts[key][prof] += 1
+            shape_of_trip[tid] = (key, prof)
+        rep_of: dict[tuple, dict[tuple, int]] = {}
+        for key, c in counts.items():
+            reps: list[tuple] = []
+            where: dict[tuple, int] = {}
+            for prof, _ in sorted(c.items(), key=lambda x: (-x[1], x[0])):
+                best = None
+                for n, r in enumerate(reps):
+                    m = max((abs(a - b) if (a < 0) == (b < 0) else 1 << 30) for a, b in zip(prof, r))
+                    if m <= args.profiles and (best is None or m < best[0]):
+                        best = (m, n)
+                if best is None:
+                    reps.append(prof)
+                    best = (0, len(reps) - 1)
+                where[prof] = best[1]
+            rep_of[key] = where
+        profile_of = {tid: rep_of[key][prof] for tid, (key, prof) in shape_of_trip.items()}
+        log(f"Süre profilleri: {len(counts)} güzergâh -> {sum(max(w.values()) + 1 for w in rep_of.values())} kalıp")
+        del counts, shape_of_trip, rep_of
+
     for tid, rows in st.items():
         rows.sort()
         trip = trips[tid]
         stop_ids = tuple(r[1] for r in rows)
-        key = (trip["route_id"], trip.get("direction_id", "0") or "0", trip.get("shape_id", ""), stop_ids)
+        key = (trip["route_id"], trip.get("direction_id", "0") or "0", trip.get("shape_id", ""), stop_ids, profile_of.get(tid, 0))
         idx = pattern_key_to_idx.get(key)
         if idx is None:
             idx = len(pattern_rows)
@@ -435,7 +469,7 @@ def main() -> int:
             pattern_offsets.append([[] for _ in stop_ids])
         trip_to_pattern[tid] = idx
         t_first = rows[0][2]
-        if t_first is not None and len(pattern_offsets[idx][0]) < 60:
+        if t_first is not None and (args.profiles or len(pattern_offsets[idx][0]) < 60):
             for i, r in enumerate(rows):
                 if r[2] is not None:
                     pattern_offsets[idx][i].append(r[2] - t_first)
