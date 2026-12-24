@@ -38,7 +38,15 @@ jobs:
           python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency CXX --area 52.3808,4.6368,6 --days 14 --out public/cxx.json
           # The whole country (2.0): every bus, tram, metro and ferry, cut into areas. A failure here must not block the other files.
           (python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency ALL --name nl --days 14 --platforms --palette --out nl.json &&
-            python3 scripts/nl_split.py nl.json public/nl) || rm -rf public/nl
+            python3 scripts/nl_split.py nl.json public/nl) || {
+            # Keep yesterday's files online: the 2.0 app has no other source for a new area
+            echo "::error::country build failed, keeping the previous files"
+            rm -rf public/nl; mkdir -p public/nl; base="https://burakakmanogluu-star.github.io/mijnrit-data/nl"
+            curl -fsS -o public/nl/index.json "$base/index.json" && curl -fsS -o public/nl/lines.json "$base/lines.json" &&
+            for a in $(python3 -c "import json;print(*[a['id'] for a in json.load(open('public/nl/index.json'))['areas']])"); do
+              curl -fsS --compressed -o "public/nl/$a.json" "$base/$a.json" && curl -fsS -o "public/nl/version-$a.json" "$base/version-$a.json" || exit 1
+            done
+          }
           # Train tracks for the live server (trains follow the rails). A failure here must not block the app data;
           # the server then keeps using the last good copy.
           python3 scripts/rail_build.py gtfs-nl.zip public/rail.json || rm -f public/rail.json
@@ -79,9 +87,12 @@ jobs:
               areas = json.load(open("public/nl/lines.json"))
               json.dump(areas, open("public/areas.json", "w"), separators=(",", ":"))
               print("areas", len(areas))
-              idx = json.load(open("public/nl/index.json"))
-              idx["app"] = app
-              json.dump(idx, open("public/nl/index.json", "w"), ensure_ascii=False, separators=(",", ":"))
+              if app:
+                  for a in areas:   # the app reads "new version available" from the area's version file
+                      v = f"public/nl/version-{a}.json"
+                      m = json.load(open(v))
+                      m["app"] = app
+                      json.dump(m, open(v, "w"))
           PY
           echo '<!doctype html><title>Mijn Rit data</title><p>Data files for the Mijn Rit app. Source: OVapi, open data of the Dutch public transport companies.</p>' > public/index.html
       # GitHub switches off scheduled jobs after 60 days without changes in the repository; enabling it again every
