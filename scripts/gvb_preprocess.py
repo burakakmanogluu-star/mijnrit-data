@@ -52,6 +52,9 @@ TRAM_PALETTE = [
     "C1292E", "6A4C93", "00A6A6", "D1495B", "EDAE49", "00798C", "30638E", "B5446E",
 ]
 BUS_COLOR = "4A5568"
+# Şirketin verisinde renk yoksa (Bravo, RRReis): şehir hatları birbirinden ayırt edilsin. Hepsi beyaz yazıyla okunur.
+BUS_PALETTE = ["1D4ED8", "0F766E", "B91C1C", "7C3AED", "B45309", "15803D", "BE185D", "0369A1",
+               "9A3412", "047857", "A21CAF", "4338CA", "854D0E", "0E7490", "9F1239", "4D7C0F"]
 NIGHT_BUS_COLOR = "2D3748"
 FERRY_COLOR = "0077B6"
 
@@ -308,9 +311,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="gtfs-nl.zip -> GVB JSON")
     ap.add_argument("zip", nargs="?", help="gtfs-nl.zip yolu")
     ap.add_argument("--download", action="store_true", help="zip'i OVapi'den indir")
-    ap.add_argument("--agency", default="GVB")
+    ap.add_argument("--agency", default="GVB", help="ajans kodu; birden çoksa virgülle (ör. UOV,QBUZZ,TRANSDEV)")
+    ap.add_argument("--name", default=None, help="dosyadaki ajans adı (varsayılan: --agency)")
     ap.add_argument("--area", default=None,
                     help="lat,lon,km: keep only routes with at least one stop within km of lat,lon (e.g. Haarlem for CXX)")
+    ap.add_argument("--palette", action="store_true", help="renksiz şehir otobüslerine (hat < 100) hat numarasına göre renk ver")
     ap.add_argument("--days", type=int, default=8, help="trips eşlemesine kaç günlük sefer girsin (0 = hepsi)")
     ap.add_argument("--start", default=None, help="YYYY-MM-DD (varsayılan: bugün, Europe/Amsterdam ~ UTC)")
     ap.add_argument("--tolerance", type=float, default=1.5, help="hat sadeleştirme toleransı (m)")
@@ -331,8 +336,10 @@ def main() -> int:
     # 1) agency
     agency_ids = set()
     for row in open_csv(zf, "agency.txt"):
-        if row.get("agency_id", "").upper() == args.agency.upper() or args.agency.upper() in row.get("agency_name", "").upper().split():
-            agency_ids.add(row.get("agency_id", ""))
+        for code in args.agency.upper().split(","):
+            # Tek ajansta adın içindeki kelime de yeter (eski davranış); listede kod birebir uymalı
+            if row.get("agency_id", "").upper() == code or ("," not in args.agency and code in row.get("agency_name", "").upper().split()):
+                agency_ids.add(row.get("agency_id", ""))
     if not agency_ids:
         log(f"Ajans bulunamadı: {args.agency}")
         return 1
@@ -341,7 +348,8 @@ def main() -> int:
     # 2) routes
     routes = {}
     for row in open_csv(zf, "routes.txt"):
-        if row.get("agency_id", "") in agency_ids:
+        # Trenler (type 2) ayrı bir kaynaktan gelir
+        if row.get("agency_id", "") in agency_ids and ("," not in args.agency or row.get("route_type") != "2"):
             routes[row["route_id"]] = row
     log(f"GVB hat: {len(routes)}")
 
@@ -486,6 +494,8 @@ def main() -> int:
             tram_i += 1
         else:
             col = color or default_color(short, rtype, 0)
+        if args.palette and not color and mode_of(rtype) == "bus" and short.isdigit() and int(short) < 100:
+            col = BUS_PALETTE[int(short) % len(BUS_PALETTE)]
         # Metro için GTFS rengi yoksa ya da beyazsa bilinen renkleri kullan.
         if mode_of(rtype) == "metro" and short in METRO_COLORS and (not color or color in ("FFFFFF", "000000")):
             col = METRO_COLORS[short]
@@ -535,7 +545,7 @@ def main() -> int:
         "version": 1,
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": "OVapi gtfs-nl.zip",
-        "agency": args.agency,
+        "agency": args.name or args.agency,
         "validFrom": start.strftime("%Y-%m-%d"),
         "validTo": end.strftime("%Y-%m-%d") if args.days > 0 else None,
         "routes": routes_out,
@@ -544,6 +554,9 @@ def main() -> int:
         "patterns": patterns_out,
         "trips": trip_to_pattern,
         "sched": sched,
+        # Canlı akıştaki hat kodları ("CXX:U007"): sunucu bölgenin araçlarını bununla süzer
+        "lines": sorted({":".join(t["realtime_trip_id"].split(":")[:2]) for t in trips.values()
+                         if (t.get("realtime_trip_id") or "").count(":") >= 2}),
     }
     out_path = os.path.abspath(args.out)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
