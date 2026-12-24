@@ -28,6 +28,7 @@ import io
 import json
 import math
 import os
+import re
 import statistics
 import sys
 import time
@@ -69,6 +70,15 @@ def open_csv(zf: zipfile.ZipFile, name: str):
     raw = zf.open(name)
     text = io.TextIOWrapper(raw, encoding="utf-8-sig", newline="")
     return csv.DictReader(text)
+
+
+def split_platform(name: str, code: str) -> tuple[str, str]:
+    """"Utrecht, CS Jaarbeurszijde (Perron C3)" + "C3" -> ("Utrecht, CS Jaarbeurszijde", "C3"). Perronlar tek durakta toplansın."""
+    code = (code or "").strip()
+    if not code:
+        return name, ""
+    m = re.match(r"^(.{4,}?)(?:\s*\((?:perron\s*)?" + re.escape(code) + r"\)|\s+-\s+" + re.escape(code) + r"|\s+(?:perron\s+)?" + re.escape(code) + r")$", name, re.I)
+    return (m.group(1).rstrip(" ,"), code) if m else (name, code)
 
 
 def parse_time(t: str) -> int | None:
@@ -315,6 +325,7 @@ def main() -> int:
     ap.add_argument("--name", default=None, help="dosyadaki ajans adı (varsayılan: --agency)")
     ap.add_argument("--area", default=None,
                     help="lat,lon,km: keep only routes with at least one stop within km of lat,lon (e.g. Haarlem for CXX)")
+    ap.add_argument("--platforms", action="store_true", help="durak adındaki peronu ayır (\"pl\" alanı): istasyondaki peronlar tek durak olur")
     ap.add_argument("--palette", action="store_true", help="renksiz şehir otobüslerine (hat < 100) hat numarasına göre renk ver")
     ap.add_argument("--days", type=int, default=8, help="trips eşlemesine kaç günlük sefer girsin (0 = hepsi)")
     ap.add_argument("--start", default=None, help="YYYY-MM-DD (varsayılan: bugün, Europe/Amsterdam ~ UTC)")
@@ -530,9 +541,12 @@ def main() -> int:
             "sd": sd,
         })
 
+    named = {sid: split_platform(stops_rows[sid].get("stop_name", ""), stops_rows[sid].get("platform_code") or "") if args.platforms
+             else (stops_rows[sid].get("stop_name", ""), "") for sid in stop_ids_sorted}
     stops_out = [{
         "id": sid,
-        "name": stops_rows[sid].get("stop_name", ""),
+        "name": named[sid][0],
+        **({"pl": named[sid][1]} if named[sid][1] else {}),
         "lat": round(float(stops_rows[sid]["stop_lat"]), 6),
         "lon": round(float(stops_rows[sid]["stop_lon"]), 6),
         # GTFS wheelchair_boarding: 1 toegankelijk, 2 niet (0/leeg = onbekend, weggelaten)

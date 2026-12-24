@@ -38,7 +38,7 @@ jobs:
           python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency CXX --area 52.3808,4.6368,6 --days 14 --out public/cxx.json
           # Regions with several operators (2.0). A failure here must not block the other files.
           ALL="UOV,QBUZZ,TRANSDEV,RRREIS,BRAVO,BRAVO:ARR,BRAVO:CXX,HERMES,ARR,CXX,BRENG,ALLGO"
-          area() { python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency "$ALL" --name "$1" --area "$2" --days 14 --out "public/$1.json" $3 || rm -f "public/$1.json"; }
+          area() { python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency "$ALL" --name "$1" --area "$2" --days 14 --platforms --out "public/$1.json" $3 || rm -f "public/$1.json"; }
           area utrecht   52.0893,5.1101,5 &
           area groningen 53.2150,6.5650,5 &
           wait
