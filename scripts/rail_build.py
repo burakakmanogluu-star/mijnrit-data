@@ -7,6 +7,9 @@ along that line, and which of the coming days each pattern runs. With it a train
   patterns  [[line, [stop distance in m, ...]], ...]
   types     ["IC", "SPR", ...]
   trains    {"4825": [type, pattern, days, pattern, days, ...]}   days = bit mask, bit 0 = "start"
+  regio     {"37651": [[days, pattern, [t, t, ...]], ...]}         trains of the regional companies (Arriva, Blauwnet, RRReis, R-net):
+            they send no GPS, so their place is worked out from the timetable and the live delays. t = arrival, departure of every
+            stop in half minutes, first one counted from midnight, the others from the one before
 
 Usage: python3 rail_build.py gtfs-nl.zip public/rail.json [--start YYYY-MM-DD] [--days 31]
 """
@@ -44,20 +47,22 @@ def build(path,start,ndays=9,eps=4):
         if l[:i] in want:a=l.rstrip().split(',');S[a[0]].append((int(a[1]),float(a[2]),float(a[3])))
     stops={s:(float(a),float(o)) for s,a,o in rows('stops.txt',['stop_id','stop_lat','stop_lon'])}
     seq=collections.defaultdict(list);f=io.TextIOWrapper(z.open('stop_times.txt'),encoding='utf-8-sig');h=next(f).rstrip().split(',');it,iq,ist=h.index('trip_id'),h.index('stop_sequence'),h.index('stop_id')
+    ia,id_=h.index('arrival_time'),h.index('departure_time')
+    def half(v):p=v.split(':');return (int(p[0])*3600+int(p[1])*60+int(p[2]))//30
     pu,do=h.index('pickup_type') if 'pickup_type' in h else None,h.index('drop_off_type') if 'drop_off_type' in h else None
     for l in f:
         a=l.rstrip('\n').split(',')
-        if a[it] in trips and not (pu is not None and a[pu]=='1' and a[do]=='1'):seq[a[it]].append((int(a[iq]),a[ist]))
+        if a[it] in trips and not (pu is not None and a[pu]=='1' and a[do]=='1'):seq[a[it]].append((int(a[iq]),a[ist],half(a[ia]),half(a[id_])))
     shape_ix={};lines=[];pats={};plist=[];nums=collections.defaultdict(lambda:collections.defaultdict(int));types={}
     def dist(P):
         c=[0.0]
         for p,q in zip(P,P[1:]):c.append(c[-1]+math.hypot((q[0]-p[0])*111320,(q[1]-p[1])*111320*math.cos(math.radians(p[0]))))
         return c
-    geo={}
+    geo={};regio=collections.defaultdict(lambda:collections.defaultdict(int))
     for t,(n,sh,mask,rn,ag,hs) in trips.items():
         if sh not in shape_ix:
             P=simplify([(a,b) for _,a,b in sorted(S[sh])],eps);shape_ix[sh]=len(lines);geo[len(lines)]=(P,dist(P));lines.append(P)
-        k=(shape_ix[sh],tuple(s for _,s in sorted(seq[t])))
+        k=(shape_ix[sh],tuple(x[1] for x in sorted(seq[t])))
         if k not in pats:
             P,C=geo[k[0]];out=[];last=0.0
             for s in k[1]:
@@ -69,6 +74,11 @@ def build(path,start,ndays=9,eps=4):
                     if d<best[0]-1:best=(d,C[i]+u*math.sqrt(L))
                 last=best[1];out.append(round(last))
             pats[k]=len(plist);plist.append([k[0],out])
+        if ag not in ('NS','NSI') and not ag.startswith('NL:MLN') and len(k[1])>1:
+            c=[];y=0
+            for x in sorted(seq[t]):
+                for v in (x[2],x[3]):c.append(v-y);y=v
+            regio[n][(pats[k],tuple(c))]|=mask
         nums[n][pats[k]]|=mask;types[n]='SPR' if 'sprinter' in rn.lower() or 'stop' in rn.lower() else rn
     enc=[]
     for P in lines:
@@ -77,7 +87,8 @@ def build(path,start,ndays=9,eps=4):
             y,x=round(la*1e5),round(lo*1e5);a+=[y-y0,x-x0];y0,x0=y,x
         enc.append(a)
     tn=sorted(set(types.values()))
-    return {"start":days[0],"days":ndays,"lines":enc,"patterns":plist,"types":tn,"trains":{n:[tn.index(types[n])]+[y for p,m in sorted(v.items(),key=lambda q:-bin(q[1]).count('1')) for y in (p,m)] for n,v in nums.items()}}
+    return {"start":days[0],"days":ndays,"lines":enc,"patterns":plist,"types":tn,"trains":{n:[tn.index(types[n])]+[y for p,m in sorted(v.items(),key=lambda q:-bin(q[1]).count('1')) for y in (p,m)] for n,v in nums.items()},
+            "regio":{n:[[m,p,list(c)] for (p,c),m in v.items()] for n,v in regio.items()}}
 if __name__ == '__main__':
     import argparse, gzip, zoneinfo
     a = argparse.ArgumentParser(); a.add_argument('gtfs'); a.add_argument('out'); a.add_argument('--start'); a.add_argument('--days', type=int, default=31)
@@ -87,5 +98,7 @@ if __name__ == '__main__':
     d = build(o.gtfs, start - datetime.timedelta(1), o.days)
     assert len(d['lines']) > 150 and len(d['trains']) > 4000, 'too few trains in the timetable'
     today = sum(1 for v in d['trains'].values() if any(m & 2 for m in v[2::2])); assert today > 1500, f'only {today} trains today'
+    regio = sum(1 for v in d['regio'].values() if any(x[0] & 2 for x in v)); print('regio today', regio)
+    if regio < 600: d['regio'] = {}   # clearly incomplete: better no regional trains than wrong ones
     s = json.dumps(d, separators=(',', ':')); open(o.out, 'w').write(s)
     print('rail', d['start'], 'lines', len(d['lines']), 'patterns', len(d['patterns']), 'trains', len(d['trains']), 'today', today, 'bytes', len(s), 'gzip', len(gzip.compress(s.encode())))
