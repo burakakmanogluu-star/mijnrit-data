@@ -347,6 +347,9 @@ def main() -> int:
     # 1) agency
     agency_ids = set()
     for row in open_csv(zf, "agency.txt"):
+        # ALL: bütün bus, tram, metro ve vapurlar (trenler ayrı kaynaktan; Belçika ve müze hatları yok)
+        if args.agency == "ALL" and row["agency_id"] not in ("NS", "NSI", "DELIJN") and not row["agency_id"].startswith(("NL:MLN", "NL:OVCN", "IFF")):
+            agency_ids.add(row["agency_id"])
         for code in args.agency.upper().split(","):
             # Tek ajansta adın içindeki kelime de yeter (eski davranış); listede kod birebir uymalı
             if row.get("agency_id", "").upper() == code or ("," not in args.agency and code in row.get("agency_name", "").upper().split()):
@@ -360,7 +363,7 @@ def main() -> int:
     routes = {}
     for row in open_csv(zf, "routes.txt"):
         # Trenler (type 2) ayrı bir kaynaktan gelir
-        if row.get("agency_id", "") in agency_ids and ("," not in args.agency or row.get("route_type") != "2"):
+        if row.get("agency_id", "") in agency_ids and (("," not in args.agency and args.agency != "ALL") or row.get("route_type") != "2"):
             routes[row["route_id"]] = row
     log(f"GVB hat: {len(routes)}")
 
@@ -490,22 +493,28 @@ def main() -> int:
         shapes_out.append({"id": sid, "poly": enc})
     log(f"Şekil noktası: {pts_before} -> {pts_after} (tolerans {args.tolerance} m)")
 
+    route_lines: dict[str, set[str]] = defaultdict(set)
+    for t in trips.values():
+        code = (t.get("realtime_trip_id") or "").split(":")
+        if len(code) >= 3:
+            route_lines[t["route_id"]].add(":".join(code[:2]))
+
     # 9) route indeksleri ve renkler
     route_ids_sorted = sorted(routes, key=lambda rid: (int(routes[rid].get("route_type") or 3), routes[rid].get("route_short_name", "").zfill(4), rid))
     route_index = {rid: i for i, rid in enumerate(route_ids_sorted)}
     routes_out = []
-    tram_i = 0
+    tram_i: dict[str, int] = defaultdict(int)   # şirket başına: renkler tek şirketlik dosyadakiyle aynı kalsın
     for rid in route_ids_sorted:
         r = routes[rid]
         rtype = int(r.get("route_type") or 3)
         short = (r.get("route_short_name") or "").strip()
         color = (r.get("route_color") or "").strip().upper()
         if mode_of(rtype) == "tram" and not color:
-            col = default_color(short, rtype, tram_i)
-            tram_i += 1
+            col = default_color(short, rtype, tram_i[r["agency_id"]])
+            tram_i[r["agency_id"]] += 1
         else:
             col = color or default_color(short, rtype, 0)
-        if args.palette and not color and mode_of(rtype) == "bus" and short.isdigit() and int(short) < 100:
+        if args.palette and not color and r["agency_id"] not in ("GVB", "RET", "HTM") and mode_of(rtype) == "bus" and short.isdigit() and int(short) < 100:
             col = BUS_PALETTE[int(short) % len(BUS_PALETTE)]
         # Metro için GTFS rengi yoksa ya da beyazsa bilinen renkleri kullan.
         if mode_of(rtype) == "metro" and short in METRO_COLORS and (not color or color in ("FFFFFF", "000000")):
@@ -517,6 +526,7 @@ def main() -> int:
             "type": rtype,
             "color": col,
             "text": (r.get("route_text_color") or "FFFFFF").strip().upper() or "FFFFFF",
+            **({"ag": r["agency_id"], "ln": sorted(route_lines.get(rid, ()))} if args.agency == "ALL" else {}),
         })
 
     # 10) kalıp çıktısı

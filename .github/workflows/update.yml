@@ -36,15 +36,9 @@ jobs:
           python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency HTM --days 14 --out public/htm.json
           # Haarlem (Connexxion, 1.3): only routes with a stop within 6 km of Haarlem centre
           python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency CXX --area 52.3808,4.6368,6 --days 14 --out public/cxx.json
-          # Regions with several operators (2.0). A failure here must not block the other files.
-          ALL="UOV,QBUZZ,TRANSDEV,RRREIS,BRAVO,BRAVO:ARR,BRAVO:CXX,HERMES,ARR,CXX,BRENG,ALLGO"
-          area() { python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency "$ALL" --name "$1" --area "$2" --days 14 --platforms --out "public/$1.json" $3 || rm -f "public/$1.json"; }
-          area utrecht   52.0893,5.1101,5 &
-          area groningen 53.2150,6.5650,5 &
-          wait
-          area eindhoven 51.4434,5.4790,6 --palette &
-          area arnhem    51.9150,5.8800,11 --palette &
-          wait
+          # The whole country (2.0): every bus, tram, metro and ferry, cut into areas. A failure here must not block the other files.
+          (python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency ALL --name nl --days 14 --platforms --palette --out nl.json &&
+            python3 scripts/nl_split.py nl.json public/nl) || rm -rf public/nl
           # Train tracks for the live server (trains follow the rails). A failure here must not block the app data;
           # the server then keeps using the last good copy.
           python3 scripts/rail_build.py gtfs-nl.zip public/rail.json || rm -f public/rail.json
@@ -70,8 +64,7 @@ jobs:
           json.dump(meta, open("public/version.json", "w"))
           print("gvb", meta)
           # Rotterdam / Den Haag / Haarlem (Mijn Rit 1.3+). A failure here must not block the Amsterdam data.
-          for name, min_routes, min_trips in (("ret", 30, 5000), ("htm", 15, 5000), ("cxx", 10, 3000),
-                                              ("utrecht", 40, 10000), ("groningen", 25, 4000), ("eindhoven", 25, 3000), ("arnhem", 35, 5000)):
+          for name, min_routes, min_trips in (("ret", 30, 5000), ("htm", 15, 5000), ("cxx", 10, 3000)):
               try:
                   m = meta_for(name, min_routes, min_trips)
                   if app:
@@ -81,13 +74,14 @@ jobs:
               except Exception as e:
                   print(f"skip {name}: {e}")
                   os.remove(f"public/{name}.json") if os.path.exists(f"public/{name}.json") else None
-          # Line codes per region ("CXX:U007"), for the live server
-          areas = {}
-          for region, name in (("haarlem", "cxx"), ("utrecht", "utrecht"), ("groningen", "groningen"), ("eindhoven", "eindhoven"), ("arnhem", "arnhem")):
-              if os.path.exists(f"public/{name}.json"):
-                  areas[region] = json.load(open(f"public/{name}.json"))["lines"]
-          json.dump(areas, open("public/areas.json", "w"), separators=(",", ":"))
-          print("areas", {k: len(v) for k, v in areas.items()})
+          # Line codes per area ("CXX:U007"), for the live server
+          if os.path.exists("public/nl/lines.json"):
+              areas = json.load(open("public/nl/lines.json"))
+              json.dump(areas, open("public/areas.json", "w"), separators=(",", ":"))
+              print("areas", len(areas))
+              idx = json.load(open("public/nl/index.json"))
+              idx["app"] = app
+              json.dump(idx, open("public/nl/index.json", "w"), ensure_ascii=False, separators=(",", ":"))
           PY
           echo '<!doctype html><title>Mijn Rit data</title><p>Data files for the Mijn Rit app. Source: OVapi, open data of the Dutch public transport companies.</p>' > public/index.html
       # GitHub switches off scheduled jobs after 60 days without changes in the repository; enabling it again every
