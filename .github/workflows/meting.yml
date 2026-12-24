@@ -1,0 +1,14 @@
+name: KV6 meting
+on:
+  push:
+    branches: [kv6-meting]
+jobs:
+  m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q pyzmq
+      - run: python meting/kv6.py 420
+      - uses: actions/upload-artifact@v4
+        with: { name: ev, path: ev.jsonl, retention-days: 2 }
