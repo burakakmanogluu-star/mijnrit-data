@@ -8,4 +8,7 @@ A GitHub Action downloads the open GTFS feed from OVapi (gtfs.ovapi.nl), keeps o
 - `gvb.json` – routes, stops, shapes, stop patterns and 14 days of trips
 - `version.json` – when it was generated, which dates it covers, size and SHA-256
 
+It also publishes `rail.json`: the track line, stops and running days of every train in the Netherlands, used by the
+Mijn Rit live server to move trains along the rails (`scripts/rail_build.py`).
+
 Source data: OVapi / GVB open data.

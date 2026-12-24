@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: write   # only for the "keep running" step
   pages: write
   id-token: write
 
@@ -35,6 +36,9 @@ jobs:
           python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency HTM --days 14 --out public/htm.json
           # Haarlem (Connexxion, 1.3): only routes with a stop within 6 km of Haarlem centre
           python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency CXX --area 52.3808,4.6368,6 --days 14 --out public/cxx.json
+          # Train tracks for the live server (trains follow the rails). A failure here must not block the app data;
+          # the server then keeps using the last good copy.
+          python3 scripts/rail_build.py gtfs-nl.zip public/rail.json || rm -f public/rail.json
       - name: Sanity check + version file
         run: |
           python3 - <<'PY'
@@ -69,6 +73,13 @@ jobs:
                   os.remove(f"public/{name}.json") if os.path.exists(f"public/{name}.json") else None
           PY
           echo '<!doctype html><title>Mijn Rit data</title><p>Data files for the Mijn Rit app. Source: OVapi / GVB, RET, HTM and Connexxion open data.</p>' > public/index.html
+      # GitHub switches off scheduled jobs after 60 days without changes in the repository; enabling it again every
+      # night restarts that count, so the data keeps coming without anyone having to remember it.
+      - name: Keep the nightly schedule running
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/update.yml/enable"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public
