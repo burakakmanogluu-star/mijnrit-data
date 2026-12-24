@@ -47,6 +47,8 @@ jobs:
               curl -fsS --compressed -o "public/nl/$a.json" "$base/$a.json" && curl -fsS -o "public/nl/version-$a.json" "$base/version-$a.json" || exit 1
             done
           }
+          # Platform number -> place, for the live server (Arriva reports stops without a position). Optional: the server keeps its last copy.
+          [ -f nl.json ] && python3 scripts/stops_build.py gtfs-nl.zip nl.json public/halt.json || echo "::warning::no halt.json"
           # Train tracks for the live server (trains follow the rails). A failure here must not block the app data;
           # the server then keeps using the last good copy.
           python3 scripts/rail_build.py gtfs-nl.zip public/rail.json || rm -f public/rail.json
