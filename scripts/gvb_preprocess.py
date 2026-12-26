@@ -327,6 +327,7 @@ def main() -> int:
                     help="lat,lon,km: keep only routes with at least one stop within km of lat,lon (e.g. Haarlem for CXX)")
     ap.add_argument("--platforms", action="store_true", help="durak adındaki peronu ayır (\"pl\" alanı): istasyondaki peronlar tek durak olur")
     ap.add_argument("--palette", action="store_true", help="renksiz şehir otobüslerine (hat < 100) hat numarasına göre renk ver")
+    ap.add_argument("--no-ondemand", action="store_true", help="yalnızca çağrılınca gelen seferleri (pickup_type 2/3) alma")
     ap.add_argument("--profiles", type=int, default=0, help="aynı güzergâhın süreleri bundan (sn) fazla ayrılıyorsa ayrı kalıp (0 = tek ortanca süre)")
     ap.add_argument("--days", type=int, default=8, help="trips eşlemesine kaç günlük sefer girsin (0 = hepsi)")
     ap.add_argument("--start", default=None, help="YYYY-MM-DD (varsayılan: bugün, Europe/Amsterdam ~ UTC)")
@@ -382,6 +383,7 @@ def main() -> int:
 
     # 5) stop_times (büyük dosya, akış halinde)
     st: dict[str, list[tuple[int, str, int | None]]] = defaultdict(list)
+    calls: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     n = 0
     for row in open_csv(zf, "stop_times.txt"):
         n += 1
@@ -391,7 +393,17 @@ def main() -> int:
         if tid in trips:
             dep = parse_time(row.get("departure_time") or row.get("arrival_time") or "")
             st[tid].append((int(row["stop_sequence"]), row["stop_id"], dep))
+            if args.no_ondemand:
+                calls[tid][row.get("pickup_type") in ("2", "3")] += 1
     log(f"stop_times tarandı: {n} satır, GVB sefer ile: {len(st)}")
+    if args.no_ondemand:
+        # Yalnızca telefonla/uygulamayla çağrılınca gelen seferler (belbus, Flex): normal otobüs gibi gösterilmesin
+        flex = {tid for tid, (no, yes) in calls.items() if yes > no}
+        trips = {tid: t for tid, t in trips.items() if tid not in flex}
+        st = defaultdict(list, {tid: rows for tid, rows in st.items() if tid not in flex})
+        used_routes = {t["route_id"] for t in trips.values()}
+        routes = {rid: r for rid, r in routes.items() if rid in used_routes}
+        log(f"Çağrılınca gelen seferler çıkarıldı: {len(flex)}; kalan {len(trips)} sefer, {len(routes)} hat")
 
     # 5b) bölge süzgeci (ör. Connexxion'un yalnızca Haarlem hatları): en az bir durağı alan içinde olan hatlar kalır
     if args.area:

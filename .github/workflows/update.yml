@@ -37,7 +37,7 @@ jobs:
           # Haarlem (Connexxion, 1.3): only routes with a stop within 6 km of Haarlem centre
           python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency CXX --area 52.3808,4.6368,6 --days 14 --out public/cxx.json
           # The whole country (2.0): every bus, tram, metro and ferry, cut into areas. A failure here must not block the other files.
-          (python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency ALL --name nl --days 14 --platforms --palette --profiles 60 --out nl.json &&
+          (python3 scripts/gvb_preprocess.py gtfs-nl.zip --agency ALL --name nl --days 14 --platforms --palette --profiles 60 --no-ondemand --out nl.json &&
             python3 scripts/nl_split.py nl.json public/nl) || {
             # Keep yesterday's files online: the 2.0 app has no other source for a new area
             echo "::error::country build failed, keeping the previous files"
